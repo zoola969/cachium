@@ -25,9 +25,8 @@ uv run mypy cachium
 # Run coverage
 uv run coverage run -m pytest && uv run coverage report
 
-# Lint and format manually (pre-commit also runs these)
-uv run ruff check --fix cachium tests
-uv run ruff format cachium tests
+# Lint and format the files changed by the commits on your branch
+uv run pre-commit run --from-ref origin/master --to-ref HEAD
 ```
 
 ## Commit messages
