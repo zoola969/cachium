@@ -8,8 +8,11 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Annotated, Any
 
 import pytest
+from typing_extensions import override
 
 from cachium import CacheWith, cache
+from cachium.key_builders import KeyBuilder
+from cachium.serializers import ReprSerializer
 from cachium.storages.ttl_map import TTLMapAsyncStorage, TTLMapStorage
 
 if TYPE_CHECKING:
@@ -253,3 +256,147 @@ def test__decorator__cache_only_by_chosen_args():
 
     assert result == ["test, 1.0", "test, 1.0", "test2, 1.0", "test, 2.0"]
     assert all(v == 1 for v in calls.values())
+
+
+class _Box:
+    """Object with the default `__repr__`, which shows the memory address."""
+
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    @cache(storage=TTLMapStorage.create_with())
+    def get(self) -> int:
+        return self.value
+
+    @cache(storage=TTLMapAsyncStorage.create_with())
+    async def aget(self) -> int:
+        return self.value
+
+
+def test__short_lived_objects__sync() -> None:
+    """Python reuses the address of a deleted object. A new object must not get the result of the deleted one."""
+
+    @cache(storage=TTLMapStorage.create_with())
+    def read(box: _Box) -> int:
+        return box.value
+
+    assert [_Box(i).get() for i in range(1000)] == list(range(1000))
+    assert [read(_Box(i)) for i in range(1000)] == list(range(1000))
+
+
+async def test__short_lived_objects__async() -> None:
+    @cache(storage=TTLMapAsyncStorage.create_with())
+    async def read(box: _Box) -> int:
+        return box.value
+
+    assert [await _Box(i).aget() for i in range(1000)] == list(range(1000))
+    assert [await read(_Box(i)) for i in range(1000)] == list(range(1000))
+
+
+def test__unhashable_argument__function_is_not_called() -> None:
+    calls = 0
+
+    @cache(storage=TTLMapStorage.create_with())
+    def func(a: list[int]) -> int:
+        nonlocal calls
+        calls += 1
+        return len(a)
+
+    with pytest.raises(TypeError, match=r"argument 'a' of type 'list' is not hashable"):
+        func([1])
+    assert calls == 0
+
+
+class _Counter:
+    """Object whose hash and equality depend on a value that changes."""
+
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Counter) and self.value == other.value
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self.value)
+
+
+def _increase(counter: _Counter) -> int:
+    counter.value += 10
+    return counter.value
+
+
+def test__argument_changed_by_the_function__sync() -> None:
+    """The lock is released, the result is stored under the original value, and eviction works."""
+    storage = TTLMapStorage[int](max_size=2, ttl=None)
+    func = cache(storage=lambda: storage)(_increase)
+
+    assert [func(_Counter(i)) for i in (0, 10, 20, 30)] == [10, 20, 30, 40]
+    assert storage._lock_storage._locks == {}
+
+
+async def test__argument_changed_by_the_function__async() -> None:
+    storage = TTLMapAsyncStorage[int](max_size=2, ttl=None)
+
+    @cache(storage=lambda: storage)
+    async def func(counter: _Counter) -> int:
+        return _increase(counter)
+
+    assert [await func(_Counter(i)) for i in (0, 10, 20, 30)] == [10, 20, 30, 40]
+    assert storage._lock_storage._locks == {}
+
+
+def test__shared_storage__functions_do_not_collide() -> None:
+    storage = TTLMapStorage[int]()
+
+    def create(result: int) -> Callable[[int], int]:
+        @cache(storage=lambda: storage)
+        def func(a: int) -> int:
+            return result
+
+        return func
+
+    first, second = create(1), create(2)
+    assert (first(0), second(0)) == (1, 2)
+
+
+class _StringKeyStorage(TTLMapStorage[int]):
+    key_serializer = ReprSerializer
+
+
+class _AsyncStringKeyStorage(TTLMapAsyncStorage[int]):
+    key_serializer = ReprSerializer
+
+
+async def test__storage_with_key_serializer_gets_string_keys() -> None:
+    storage, async_storage = _StringKeyStorage(), _AsyncStringKeyStorage()
+
+    @cache(storage=lambda: storage)
+    def func(a: int) -> int:
+        return a
+
+    @cache(storage=lambda: async_storage)
+    async def async_func(a: int) -> int:
+        return a
+
+    assert (func(1), await async_func(1)) == (1, 1)
+    assert list(storage._storage) == [f"{__file__}:func:a=1"]
+    assert list(async_storage._storage) == [f"{__file__}:async_func:a=1"]
+
+
+class _FirstArgumentKeyBuilder(KeyBuilder):
+    @override
+    def build_key(self, *args: Any, **kwargs: Any) -> str:
+        return f"first:{args[0]}"
+
+
+def test__custom_key_builder() -> None:
+    storage = TTLMapStorage[int]()
+
+    @cache(storage=lambda: storage, key_builder=_FirstArgumentKeyBuilder)
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    assert (add(1, 2), add(1, 3)) == (3, 3)
+    assert list(storage._storage) == ["first:1"]

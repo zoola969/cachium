@@ -44,14 +44,14 @@ class LockStorage:
         deadline = time.monotonic() + timeout if timeout is not None else None
         with self._condition:
             while key in self._locks:
-                logger.debug("Key '%s' is in use, waiting for release.", key)
+                logger.debug("Key %r is in use, waiting for release.", key)
                 wait_time = deadline - time.monotonic() if deadline is not None else None
                 if wait_time is not None and wait_time <= 0:
-                    logger.debug("Timeout reached trying to register lock for key '%s'. Forcing acquisition.", key)
+                    logger.debug("Timeout reached trying to register lock for key %r. Forcing acquisition.", key)
                     break
                 self._condition.wait(wait_time)
 
-            logger.debug("Registering lock for key '%s'.", key)
+            logger.debug("Registering lock for key %r.", key)
             self._locks[key] = id_
             self._condition.notify_all()
 
@@ -59,7 +59,7 @@ class LockStorage:
         with self._condition:
             if self._locks.get(key) == id_:
                 del self._locks[key]
-            logger.debug("Lock for key '%s' has been unregistered.", key)
+            logger.debug("Lock for key %r has been unregistered.", key)
             self._condition.notify_all()
 
 
@@ -71,14 +71,14 @@ class AsyncLockStorage:
     async def register_lock(self, key: TCacheKey, id_: int, timeout: float | None) -> None:
         async with self._condition:
             while key in self._locks:
-                logger.debug("Key '%s' is in use, waiting for release.", key)
+                logger.debug("Key %r is in use, waiting for release.", key)
                 try:
                     await asyncio.wait_for(self._condition.wait(), timeout=timeout)
                 except TimeoutError_:
-                    logger.debug("Timeout reached trying to register lock for key '%s'. Forcing acquisition.", key)
+                    logger.debug("Timeout reached trying to register lock for key %r. Forcing acquisition.", key)
                     break
 
-            logger.debug("Registering lock for key '%s'.", key)
+            logger.debug("Registering lock for key %r.", key)
             self._locks[key] = id_
             self._condition.notify_all()
 
@@ -86,7 +86,7 @@ class AsyncLockStorage:
         async with self._condition:
             if self._locks.get(key) == id_:
                 del self._locks[key]
-            logger.debug("Lock for key '%s' has been unregistered.", key)
+            logger.debug("Lock for key %r has been unregistered.", key)
             self._condition.notify_all()
 
 

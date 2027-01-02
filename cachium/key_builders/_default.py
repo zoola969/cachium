@@ -6,9 +6,9 @@ from typing import TYPE_CHECKING, Any
 from typing_extensions import override
 
 from cachium._helpers import build_cache_key_template, collect_args_info, get_call_args
-from cachium.serializers import ReprSerializer
 
 from ._abc import KeyBuilder
+from ._call_key import CallKey
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -19,12 +19,16 @@ if TYPE_CHECKING:
 
 
 class DefaultKeyBuilder(KeyBuilder):
-    """DefaultKeyBuilder is a subclass of KeyBuilder designed for constructing cache keys.
+    """Build a cache key from the function and the arguments of the call.
 
-    This class generates cache keys based on a given function signature and dynamically provided
-    arguments. It uses an optional prefix, a delimiter for separating elements in the key, and a
-    key serialization strategy. DefaultKeyBuilder facilitates efficient and unique cache key
-    generation for caching systems by utilizing detailed argument inspection.
+    Arguments are matched to the signature and defaults are filled in, so `f(1)` and `f(a=1)` have the same key. If
+    any parameter is marked with `CacheWith`, only the marked ones are part of the key.
+
+    By default the key holds the argument values themselves. Two calls share an entry when every argument has the
+    same type, is equal and has the same `repr`. Arguments must be hashable, otherwise `build_key` raises `TypeError`.
+
+    With a `key_serializer` the key is a string, which a storage outside the process needs. It is only as unique as
+    the strings that the serializer returns.
     """
 
     def __init__(
@@ -32,52 +36,37 @@ class DefaultKeyBuilder(KeyBuilder):
         *,
         prefix: str | None = None,
         func: Callable[..., Any],
-        key_serializer: type[Serializer] = ReprSerializer,
+        key_serializer: type[Serializer] | None = None,
         delimiter: str = "\t",
     ) -> None:
-        """:param prefix: A string to be used as a prefix for keys.
+        """:param prefix: A string that separates these keys from other keys of the same function.
 
         :type prefix: str
         :param func: The function whose arguments will be analyzed for cache generation purposes.
         :type func: Callable[..., Any]
-        :param key_serializer: A serializer class used to serialize the cache keys.
-        :type key_serializer: type[Serializer]
-        :param delimiter:  A delimiter string used for separating key-value pairs in the generated cache key.
+        :param key_serializer: A serializer class that turns each argument into a string. `None` keeps the values.
+        :type key_serializer: type[Serializer] | None
+        :param delimiter: A string between the arguments of a string key. Not used without `key_serializer`.
         :type delimiter: str
         :returns: None
         :rtype: None
         """
+        self._func = func
+        self._prefix = prefix
         self._key_serializer = key_serializer
-        self._prefix = self._build_key_prefix(func, prefix)
+        self._string_prefix = self._build_key_prefix(func, prefix)
         self._by_name, self._by_position, self._args_name, self._kwargs_name = collect_args_info(func)
-        self._cache_by_args = tuple(arg_name for arg_name, arg_info in self._by_name.items() if arg_info.cached)
-        self._cache_key_template = build_cache_key_template(
-            (
-                arg_name
-                for arg_name, arg_info in sorted(
-                    self._by_name.items(),
-                    key=lambda item: item[1].position,
-                )
-                if not self._cache_by_args or arg_name in self._cache_by_args
-            ),
-            delimiter=delimiter,
-        )
+        # `_by_name` follows the order of the signature, so `f(a=1, b=2)` and `f(b=2, a=1)` have the same key.
+        marked = tuple(arg_name for arg_name, arg_info in self._by_name.items() if arg_info.cached)
+        self._key_args = marked or tuple(self._by_name)
+        self._cache_key_template = build_cache_key_template(self._key_args, delimiter=delimiter)
 
     @staticmethod
     def _build_key_prefix(func: Callable[..., Any], prefix: str | None) -> str:
-        """Build the prefix for the cache key."""
+        """Build the prefix for a string cache key."""
         if not prefix:
             return f"{inspect.getfile(func)}:{func.__name__}"
         return f"{prefix}:{inspect.getfile(func)}:{func.__name__}"
-
-    def _get_call_args(self, *args: Any, **kwargs: Any) -> dict[str, str]:  # noqa: ANN401
-        """Return mapping of argument names to their given values."""
-        call_args = get_call_args(self._by_name, self._by_position, args, kwargs)
-        return {
-            name: self._key_serializer.serialize(value)
-            for name, value in call_args.items()
-            if not self._cache_by_args or name in self._cache_by_args
-        }
 
     @override
     def build_key(
@@ -85,6 +74,9 @@ class DefaultKeyBuilder(KeyBuilder):
         *args: Any,
         **kwargs: Any,
     ) -> TCacheKey:
-        call_args = self._get_call_args(*args, **kwargs)
-
-        return f"{self._prefix}:{self._cache_key_template.format(**call_args)}"
+        call_args = get_call_args(self._by_name, self._by_position, args, kwargs)
+        key_args = {name: call_args[name] for name in self._key_args}
+        if self._key_serializer is None:
+            return CallKey(self._func, self._prefix, key_args)
+        serialized = {name: self._key_serializer.serialize(value) for name, value in key_args.items()}
+        return f"{self._string_prefix}:{self._cache_key_template.format(**serialized)}"
