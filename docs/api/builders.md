@@ -1,6 +1,6 @@
 # Key Builders
 
-Key builders construct the cache key for a given function call. The `DefaultKeyBuilder` uses the function and the values of the selected arguments (by default all named parameters). The arguments must be hashable. Choose a custom builder when you need to exclude framework objects, add prefixes/versions, or convert arguments.
+Key builders construct the cache key for a given function call. The `DefaultKeyBuilder` uses the function and the values of the selected arguments (by default all arguments, including those collected by `*args` and `**kwargs`). The arguments must be hashable. Choose a custom builder when you need to exclude framework objects, add prefixes/versions, or convert arguments.
 
 A key can be any hashable value (`TCacheKey`). A builder that returns `str` is fine for every storage.
 
