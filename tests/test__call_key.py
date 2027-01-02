@@ -137,6 +137,13 @@ def test__call_key__function_and_prefix() -> None:
     assert key != CallKey(_other_func, "v1", {"a": 1})
 
 
+def test__call_key__hash_depends_on_the_name() -> None:
+    """Otherwise calls that differ only in the names of extra keywords would all have the same hash."""
+    first, second = CallKey(_func, None, {"**x": 1}), CallKey(_func, None, {"**y": 1})
+    assert first != second
+    assert hash(first) != hash(second)
+
+
 def test__call_key__is_not_equal_to_other_types() -> None:
     assert _key(1) != (_func, None, "a", int, 1)
 

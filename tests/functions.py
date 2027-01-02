@@ -69,5 +69,15 @@ TestFunctions[func5] = [
     CallInfo(args=[1], kwargs={"b": 2, "c": 3, "d": 4}, call_args={"a": 1, "b": 2, "c": 3, "d": 4}),
 ]
 
+
+def func6(a: int = 0, /, **kwargs: Any) -> None:
+    return
+
+
+TestFunctions[func6] = [
+    CallInfo(args=[], kwargs={}, call_args={"a": 0}),
+    CallInfo(args=[1], kwargs={}, call_args={"a": 1}),
+]
+
 # Check that the functions can be called with the expected arguments
 [func(*args, **kwargs) for func, possible_calls in TestFunctions.items() for (args, kwargs, _) in possible_calls]

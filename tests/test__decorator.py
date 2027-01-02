@@ -448,3 +448,75 @@ def test__custom_key_builder() -> None:
 
     assert (add(1, 2), add(1, 3)) == (3, 3)
     assert list(storage._storage) == ["first:1"]
+
+
+def _join(a: int, *args: int, **kwargs: int) -> str:
+    return f"{a} {args} {kwargs}"
+
+
+_JOIN_CALLS: list[tuple[tuple[int, ...], dict[str, int]]] = [
+    ((1,), {}),
+    ((1, 2), {}),
+    ((1, 3), {}),
+    ((1,), {"x": 1}),
+    ((1,), {"x": 2}),
+    ((1,), {"x": 1, "y": 2}),
+    ((1,), {"y": 2, "x": 1}),
+]
+
+
+def test__extra_arguments__sync() -> None:
+    """Each call gets its own result, also when it is read from the cache."""
+    func = cache(storage=TTLMapStorage.create_with())(_join)
+    for args, kwargs in _JOIN_CALLS * 2:
+        assert func(*args, **kwargs) == _join(*args, **kwargs)
+
+
+async def test__extra_arguments__async() -> None:
+    @cache(storage=TTLMapAsyncStorage.create_with())
+    async def func(a: int, *args: int, **kwargs: int) -> str:
+        return _join(a, *args, **kwargs)
+
+    for args, kwargs in _JOIN_CALLS * 2:
+        assert await func(*args, **kwargs) == _join(*args, **kwargs)
+
+
+_INVALID_CALLS: list[tuple[tuple[int, ...], dict[str, int]]] = [
+    ((1, 2), {"zzz": 3}),
+    ((1, 2), {"a": 1}),
+    ((1, 2, 3), {}),
+    ((1,), {}),
+    ((), {}),
+]
+
+
+@pytest.mark.parametrize(("args", "kwargs"), _INVALID_CALLS)
+def test__invalid_call_does_not_hit_the_cache__sync(args: tuple[int, ...], kwargs: dict[str, int]) -> None:
+    @cache(storage=TTLMapStorage.create_with())
+    def func(a: int, b: int) -> int:
+        return a + b
+
+    @cache(storage=TTLMapStorage.create_with())
+    def marked(a: Annotated[int, CacheWith()], b: int) -> int:
+        return a + b
+
+    for f in (func, marked):
+        assert f(1, 2) == 3
+        with pytest.raises(TypeError, match=rf"{f.__name__}\(\)"):
+            f(*args, **kwargs)
+
+
+@pytest.mark.parametrize(("args", "kwargs"), _INVALID_CALLS)
+async def test__invalid_call_does_not_hit_the_cache__async(args: tuple[int, ...], kwargs: dict[str, int]) -> None:
+    @cache(storage=TTLMapAsyncStorage.create_with())
+    async def func(a: int, b: int) -> int:
+        return a + b
+
+    @cache(storage=TTLMapAsyncStorage.create_with())
+    async def marked(a: Annotated[int, CacheWith()], b: int) -> int:
+        return a + b
+
+    for f in (func, marked):
+        assert await f(1, 2) == 3
+        with pytest.raises(TypeError, match=rf"{f.__name__}\(\)"):
+            await f(*args, **kwargs)

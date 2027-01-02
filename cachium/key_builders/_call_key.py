@@ -65,7 +65,7 @@ class CallKey:
             description = _describe(value)
             # The description goes before the value: a mismatch there ends the comparison before the value's `__eq__`.
             parts += (name, description, value)
-            hashes += (description, value_hash)
+            hashes += (name, description, value_hash)
         self._parts = tuple(parts)
         self._hash = hash(tuple(hashes))
 
