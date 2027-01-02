@@ -57,8 +57,9 @@ class CallKey:
                     f"Cannot build a cache key for '{func.__qualname__}': "
                     f"argument '{name}' of type '{type(value).__name__}' is not hashable ({e}). "
                     "Convert it before the call: a list to a tuple, a set to a frozenset, a dict to a tuple of its "
-                    "items. A dataclass needs `frozen=True`. If the result does not depend on it, leave it out of "
-                    "the key: mark the other parameters with CacheWith."
+                    "items. A dataclass needs `frozen=True`, another class with `__eq__` needs `__hash__`. "
+                    "If the result does not depend on it, leave it out of the key: mark the other parameters with "
+                    "CacheWith."
                 )
                 raise TypeError(msg) from e
             description = _describe(value)

@@ -25,8 +25,9 @@ class DefaultKeyBuilder(KeyBuilder):
     any parameter is marked with `CacheWith`, only the marked ones are part of the key.
 
     By default the key holds the argument values themselves. Two calls share an entry when every argument has the
-    same type, is equal and has the same `repr`. In a tuple or a frozenset this applies to each item. Arguments must be
-    hashable, otherwise `build_key` raises `TypeError`.
+    same type, is equal and has the same `repr`. The default `repr` of an object shows only its address and is ignored.
+    In a tuple or a frozenset this applies to each item. Arguments must be hashable, otherwise `build_key` raises
+    `TypeError`.
 
     With a `key_serializer` the key is a string, which a storage outside the process needs. It is only as unique as
     the strings that the serializer returns.
