@@ -8,10 +8,10 @@ This page explains the core concepts behind cachium so you can reason about cach
 - Custom builders and serializers: Provide your own `KeyBuilder` factory to control which args/kwargs are included and how they are serialized. Use serializers such as `Md5Serializer` when you need compact string keys.
 
 ### When two calls share an entry
-Two calls share an entry when every argument in the key has the same type, is equal (`==`) and has the same `repr`.
+Two calls share an entry when every argument in the key has the same type, is equal (`==`) and has the same `repr`. The default `repr` of an object shows only its memory address, so it is ignored.
 
 - `1`, `1.0` and `True` are equal in Python, but they have different entries. So do `(1,)` and `(1.0,)`, `0.0` and `-0.0`, `Decimal("1.0")` and `Decimal("1.00")`, and the same moment in two time zones.
-- Inside a tuple or a frozenset the same rule applies to each item, at any depth. Inside other objects, such as a dataclass or a namedtuple, a difference between equal values counts only if the object's `repr` shows it.
+- Inside a tuple or a frozenset the same rule applies to each item, at any depth. Inside other objects, such as a dataclass or a namedtuple, a difference between equal values counts only if the object's `repr` shows it. If that `repr` contains a memory address, or a set in some order, equal objects can miss each other. Give the inner class its own `__repr__`.
 - Objects of your own classes follow their `__eq__`. Without one, each object has its own entries. If your `__eq__` ignores a field that changes the result, show that field in `__repr__` or pass it as a separate argument.
 - `float("nan")` is not equal to another `float("nan")`, so such calls are usually not found in the cache.
 
@@ -23,14 +23,14 @@ A list, a dict or a set in the key raises `TypeError`, and the function is not c
 
 A dict can become `tuple(d.items())`, if its values are hashable.
 
-Objects of a regular `@dataclass`, or of a class with `__eq__` and no `__hash__`, are not hashable either. This includes `self` in their methods. For a dataclass, use `@dataclass(frozen=True)`.
+Objects of a regular `@dataclass`, or of a class with `__eq__` and no `__hash__`, are not hashable either. This includes `self` in their methods. For a dataclass, use `@dataclass(frozen=True)`. For another class, define `__hash__`.
 
 ### Objects that change or run their own code
 The key holds the object itself, not a copy. The safest arguments are values that do not change, such as numbers, strings, tuples of them and frozen dataclasses.
 
 - **A change can go unnoticed.** If the `repr` and the hash of an object stay the same, its entry is still found. After `box.value = 2`, `box.get()` can return the result for the old value.
-- **Do not change a field that `__eq__` uses while the entry exists or a call is running.** Python expects the same of `dict` keys. The entry compares with the object as it is now, so another object that equals it now can get the old result. In rare cases later calls raise `KeyError` or wait forever.
-- **Do not call the cached function from `__eq__`, `__hash__` or `__del__` of its own argument.** The call can wait for itself forever or never stop recursing.
+- **Do not change a field that `__eq__` uses while the entry exists or a call is running.** Python expects the same of `dict` keys. The entry compares with the object as it is now, so another object that equals it now can get the old result. In rare cases later calls wait forever or raise `KeyError` until the process restarts.
+- **Do not call the cached function from `__repr__`, `__eq__`, `__hash__` or `__del__` of its own argument.** The call can wait for itself forever or never stop recursing.
 - **Pass the real object or its id, not a context-local proxy** such as `current_user` in Flask. The key holds the proxy, not the object behind it, so one user can get the result of another.
 
 ### Cached arguments stay in memory
