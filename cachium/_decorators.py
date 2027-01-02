@@ -52,8 +52,9 @@ def cache(
         versa) raises TypeError.
       key_builder: Optional callable that returns a KeyBuilder to construct
         cache keys from the function call. If omitted, DefaultKeyBuilder is
-        used which builds a key from the function path/name and argument values
-        (serialized via ReprSerializer by default).
+        used, which builds the key from the function and the argument values.
+        The arguments must then be hashable, unless the storage sets
+        `key_serializer` to get string keys.
 
     Returns:
       A wrapper function with the same signature that retrieves values from the
@@ -83,8 +84,12 @@ def cache(
 
     """
 
+    def _create_key_builder(f: F, s: BaseStorage[T, TLock] | BaseAsyncStorage[T, TAsyncLock]) -> KeyBuilder:
+        if key_builder is not None:
+            return key_builder()
+        return DefaultKeyBuilder(func=f, key_serializer=s.key_serializer)
+
     def _decorator(f: F) -> F:
-        k = key_builder() if key_builder is not None else DefaultKeyBuilder(func=f)
         s = storage()
         if iscoroutinefunction(f):
             if not isinstance(s, BaseAsyncStorage):
@@ -92,14 +97,14 @@ def cache(
                 raise TypeError(msg)
             return cast(
                 "F",
-                _async_wrapper(func=f, storage=s, key_builder=k),
+                _async_wrapper(func=f, storage=s, key_builder=_create_key_builder(f, s)),
             )
         if not isinstance(s, BaseStorage):
             msg = "Regular function requires a sync storage"
             raise TypeError(msg)
         return cast(
             "F",
-            _wrapper(func=f, storage=s, key_builder=k),
+            _wrapper(func=f, storage=s, key_builder=_create_key_builder(f, s)),
         )
 
     return _decorator
@@ -116,14 +121,14 @@ def _wrapper(
         key = key_builder.build_key(*args, **kwargs)
         with storage.lock(key):
             if (cached_result := storage.get(key)) and isinstance(cached_result, Result):
-                logger.debug("Value for key '%s' has been retrieved from cache", key)
+                logger.debug("Value for key %r has been retrieved from cache", key)
                 return cached_result.value
-            logger.debug("No entry for key '%s' in cache", key)
+            logger.debug("No entry for key %r in cache", key)
 
             result = func(*args, **kwargs)
 
             storage.set(key, result)
-            logger.debug("Value for key '%s' has been set to cache", key)
+            logger.debug("Value for key %r has been set to cache", key)
         return result
 
     return wrapper
@@ -140,13 +145,13 @@ def _async_wrapper(
         key = key_builder.build_key(*args, **kwargs)
         async with storage.lock(key):
             if (cached_result := await storage.aget(key)) and isinstance(cached_result, Result):
-                logger.debug("Value for key '%s' has been retrieved from cache", key)
+                logger.debug("Value for key %r has been retrieved from cache", key)
                 return cached_result.value
-            logger.debug("No entry for key '%s' in cache", key)
+            logger.debug("No entry for key %r in cache", key)
 
             result = await func(*args, **kwargs)
             await storage.aset(key, result)
-            logger.debug("Value for key '%s' has been set to cache", key)
+            logger.debug("Value for key %r has been set to cache", key)
         return result
 
     return wrapper

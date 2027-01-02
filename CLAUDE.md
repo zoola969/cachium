@@ -38,7 +38,7 @@ Ruff is not a project dependency, so `uv run ruff` fails unless you have install
 |------|----------|
 | `cachium/_decorators.py` | `cache`, and the sync and async wrappers it returns |
 | `cachium/_helpers.py` | `CacheWith`, and the code that reads function signatures |
-| `cachium/key_builders/` | `KeyBuilder` base class and `DefaultKeyBuilder` |
+| `cachium/key_builders/` | `KeyBuilder` base class, `DefaultKeyBuilder` and `CallKey`, the key it returns |
 | `cachium/serializers/` | `Serializer` base class and four serializers: repr, str, hash, MD5 |
 | `cachium/storages/_abc.py` | Base classes for storages and locks, and `Result` |
 | `cachium/storages/ttl_map.py` | In-memory storages and their locks |
@@ -60,7 +60,13 @@ The lock is held while the function runs. Other callers with the same key wait, 
 
 ### What the default key looks like
 
-`[prefix:]<source file>:<function name>:<arg>=<serialized value>`, with a tab between arguments. Arguments follow the order of the signature and defaults are filled in, so `f(1)` and `f(a=1)` share one entry.
+`CallKey` (`cachium/key_builders/_call_key.py`) holds the function object, the prefix and, for each argument, its name, a description and the value itself. Arguments follow the order of the signature and defaults are filled in, so `f(1)` and `f(a=1)` share one entry.
+
+Two arguments match when they have the same type, are equal and have the same `repr`. Equality alone is too loose: `1 == True`, `(1,) == (1.0,)`, `Decimal("1.0") == Decimal("1.00")`. The `repr` is skipped for a few built-in types, where it adds nothing, and for the default `repr` of an object, which shows only the address. Exact tuples and frozensets are described item by item, because their `repr` can hide the type of an item, contain addresses and depend on insertion order. The key keeps the values alive, so an address cannot be reused while the entry exists.
+
+The hash is computed once, when the key is built. A method may change `self` while it runs, and the lock and the storage must still find the key.
+
+With a `key_serializer` the key is a string: `[prefix:]<source file>:<function name>:<arg>=<serialized value>`, with a tab between arguments. External storages need it.
 
 If at least one parameter is marked with `CacheWith`, only the marked parameters go into the key. Example: `user_id: Annotated[int, CacheWith()]`.
 
@@ -76,6 +82,8 @@ An entry expires when its TTL has passed since it was written. When the storage 
 - Locks subclass `BaseLock` or `BaseAsyncLock`. In the built-in locks, `timeout=None` waits forever, and a caller whose timeout expires takes the lock by force. The decorator never passes a timeout.
 - `cache(storage=...)` takes a factory, not an instance. The built-in storages have a `create_with` class method that returns one.
 - `cachium.storages` exports only the base classes and `Result`. Import a concrete storage from its own module, for example `cachium.storages.ttl_map`.
+- Annotate keys as `TCacheKey` (any hashable value). If the storage needs strings, set the class attribute `key_serializer`, for example to `ReprSerializer`; the default key is then a string. Without it the storage gets a `CallKey`, and `str(key)` raises `TypeError` on purpose: its text could contain memory addresses. `docs/api/storages.md` has a complete example.
+- Log keys with `%r`, not `%s`, for the same reason.
 - Add the storage to `docs/api/storages.md` and write tests.
 
 ## Adding a serializer
@@ -87,7 +95,7 @@ An entry expires when its TTL has passed since it was written. When the storage 
 
 ## Adding a key builder
 
-- Subclass `KeyBuilder` and implement `build_key(*args, **kwargs) -> TCacheKey`. `TCacheKey` is an alias of `str`.
+- Subclass `KeyBuilder` and implement `build_key(*args, **kwargs) -> TCacheKey`. `TCacheKey` is an alias of `Hashable`, so a builder may return `str`.
 - `cache(key_builder=...)` takes a factory that is called with no arguments.
 - `build_key` gets the arguments exactly as the caller passed them, including `self` for methods. It runs on every call, before the lock is taken, so keep it fast.
 - Export it from `cachium/key_builders/__init__.py`, add it to `docs/api/builders.md` and write tests.
@@ -95,7 +103,11 @@ An entry expires when its TTL has passed since it was written. When the storage 
 ## Gotchas
 
 - **`DefaultKeyBuilder` options do not work with the `@cache(...)` syntax.** The builder needs `func`, which does not exist yet when the factory runs. To set `prefix`, `key_serializer` or `delimiter`, define `f` first, then write `f = cache(storage=..., key_builder=lambda: DefaultKeyBuilder(func=f, prefix="v1"))(f)`.
-- **The default key can be wrong for objects.** The default `repr` of an object contains its memory address, and Python reuses addresses. A new object can get the result cached for an old one. This affects methods too, because `self` is in the key. See [the issue](https://github.com/zoola969/cachium/issues/74).
+- **String keys can be wrong for objects.** The default `repr` of an object contains its memory address, and Python reuses addresses. With `key_serializer` a new object can get the result cached for an old one. In a shared storage, same-named functions in one file also share string keys. See [the Redis issue](https://github.com/zoola969/cachium/issues/79).
+- **Arguments in the key must be hashable.** A list, a dict or a regular `@dataclass` (also as `self`) raises `TypeError`.
+- **The key keeps arguments alive, including `self`.** The built-in storages drop an expired entry only during the next read or write.
+- **An argument's own code runs inside the cache.** `__eq__` and `__del__` can run while the storage holds its internal lock: if they call the same cached function, the thread waits for itself forever. `__hash__` and `__repr__` run while the key is built, so the same call there never stops recursing.
+- **The hash of a key is fixed, but its equality is not.** If an argument changes, two different keys can become equal. That is why `set` and `aset` delete an equal entry before they write.
 - **The default key does not support `*args` and `**kwargs`.** Arguments collected by `**kwargs` are left out of the key, so calls that differ only in them share a result. Extra positional arguments raise `IndexError`. See [the issue](https://github.com/zoola969/cachium/issues/75).
 - **`CacheWith` must be at the top level of the annotation.** In `Annotated[int, CacheWith()] | None` it is ignored. Write `Annotated[int | None, CacheWith()]`.
 - **Type hints must be resolvable at runtime.** With `DefaultKeyBuilder`, a name imported only under `TYPE_CHECKING` raises `NameError` when the function is decorated.

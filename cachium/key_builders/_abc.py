@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from typing import TypeAlias
 
-TCacheKey: TypeAlias = str
+TCacheKey: TypeAlias = Hashable
 
 
 class KeyBuilder(ABC):
@@ -30,7 +31,7 @@ class KeyBuilder(ABC):
             This method must be implemented by subclasses to define the mechanism
             for constructing a unique key for caching purposes, using the provided
             arguments and keyword arguments. The implementation of this method must
-            return a value of the type `CacheKey`, which serves as the identifier for
+            return a value of the type `TCacheKey`, which serves as the identifier for
             cached data.
 
         :param args: Positional arguments of the function call.
@@ -38,6 +39,6 @@ class KeyBuilder(ABC):
         :param kwargs: Keyword arguments of the function call.
         :type kwargs: Any
         :returns: A unique key representing the cache entry.
-        :rtype: CacheKey
+        :rtype: TCacheKey
 
         """
