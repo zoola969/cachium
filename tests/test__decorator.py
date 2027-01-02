@@ -347,6 +347,54 @@ async def test__argument_changed_by_the_function__async() -> None:
     assert storage._lock_storage._locks == {}
 
 
+class _Entity:
+    """Object with a constant hash, equal to another one while their values are equal."""
+
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Entity) and self.value == other.value
+
+    @override
+    def __hash__(self) -> int:
+        return 1
+
+
+def _save(entity: _Entity) -> int:
+    entity.value += 1
+    return entity.value
+
+
+def test__keys_become_equal_during_the_call__sync() -> None:
+    """Two keys that differ before the call and are equal after it must not break the storage."""
+    storage = TTLMapStorage[int](max_size=1, ttl=None)
+    func = cache(storage=lambda: storage)(_save)
+
+    first, second = _Entity(1), _Entity(1)
+    assert (func(first), func(second)) == (2, 2)
+    assert len(storage._storage) == 1
+    second.value = 99  # From here on the two keys differ again.
+
+    assert [func(_Entity(i)) for i in (10, 20, 30)] == [11, 21, 31]
+
+
+async def test__keys_become_equal_during_the_call__async() -> None:
+    storage = TTLMapAsyncStorage[int](max_size=1, ttl=None)
+
+    @cache(storage=lambda: storage)
+    async def func(entity: _Entity) -> int:
+        return _save(entity)
+
+    first, second = _Entity(1), _Entity(1)
+    assert (await func(first), await func(second)) == (2, 2)
+    assert len(storage._storage) == 1
+    second.value = 99
+
+    assert [await func(_Entity(i)) for i in (10, 20, 30)] == [11, 21, 31]
+
+
 def test__shared_storage__functions_do_not_collide() -> None:
     storage = TTLMapStorage[int]()
 

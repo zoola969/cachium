@@ -20,8 +20,16 @@ def _describe(value: Any) -> object:  # noqa: ANN401
     Equality alone is too loose: `1 == True`, `(1,) == (1.0,)`, `0.0 == -0.0`, and two datetimes in different time
     zones can be equal. The type and the `repr` tell them apart. The default `repr` shows only the memory address,
     which says nothing about the value.
+
+    Tuples and frozensets are described item by item. Their `repr` can hide the type of an item, contain its address,
+    and, for a frozenset, depend on the order in which the items were added.
     """
     type_ = type(value)
+    if type_ is tuple:
+        return type_, tuple(map(_describe, value))
+    if type_ is frozenset:
+        # In pairs, because `frozenset({True, 0})` equals `frozenset({1, False})` and has the same set of item types.
+        return type_, frozenset([(_describe(item), item) for item in value])
     if type_ in _EXACT_TYPES or type_.__repr__ is _DEFAULT_REPR:
         return type_
     return type_, repr(value)
@@ -48,8 +56,9 @@ class CallKey:
                 msg = (
                     f"Cannot build a cache key for '{func.__qualname__}': "
                     f"argument '{name}' of type '{type(value).__name__}' is not hashable ({e}). "
-                    "Convert it before the call, for example a list to a tuple. If the result does not depend on it, "
-                    "leave it out of the key: mark the other parameters with CacheWith."
+                    "Convert it before the call: a list to a tuple, a set to a frozenset, a dict to a tuple of its "
+                    "items. A dataclass needs `frozen=True`. If the result does not depend on it, leave it out of "
+                    "the key: mark the other parameters with CacheWith."
                 )
                 raise TypeError(msg) from e
             description = _describe(value)
@@ -79,6 +88,7 @@ class CallKey:
         """Refuse to become a string: the text could contain memory addresses, which Python reuses."""
         msg = (
             "This cache key holds argument values and cannot be used as a string. "
-            "A storage that needs string keys must set `key_serializer`, for example to ReprSerializer."
+            "To get string keys, set `key_serializer` in the storage, for example to ReprSerializer. "
+            "If you create the key builder yourself, pass `key_serializer` to DefaultKeyBuilder."
         )
         raise TypeError(msg)

@@ -4,6 +4,7 @@ import asyncio
 import sys
 import time
 from asyncio import Condition as AsyncCondition
+from contextlib import suppress
 from datetime import timedelta
 from threading import Condition
 from typing import TYPE_CHECKING
@@ -168,6 +169,10 @@ class TTLMapStorage(BaseStorage[TValue, SimpleLock]):
 
     @override
     def set(self, key: TCacheKey, value: TValue) -> None:
+        # If the function changed its argument, an equal key may exist by now. Overwriting would keep the old key object
+        # in the dict of TTLMap and the new one in its linked list, and removing the entry could fail later.
+        with suppress(KeyError):
+            del self._storage[key]
         self._storage[key] = value
 
 
@@ -205,4 +210,8 @@ class TTLMapAsyncStorage(BaseAsyncStorage[TValue, SimpleAsyncLock]):
 
     @override
     async def aset(self, key: TCacheKey, value: TValue) -> None:
+        # If the function changed its argument, an equal key may exist by now. Overwriting would keep the old key object
+        # in the dict of TTLMap and the new one in its linked list, and removing the entry could fail later.
+        with suppress(KeyError):
+            del self._storage[key]
         self._storage[key] = value

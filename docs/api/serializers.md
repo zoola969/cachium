@@ -4,7 +4,7 @@ Serializers convert function arguments into strings for string keys. The built-i
 
 Pick a serializer that is deterministic for your value types and context. ReprSerializer is a good default; Md5Serializer creates compact hashes useful for long or sensitive keys.
 
-Two values with the same text share an entry. With StrSerializer, `1` and `"1"` are the same. An object without its own `__repr__` (or `__hash__` for StdHashSerializer) is described by its memory address, which Python reuses, so a new object can get the result of an old one.
+Two values with the same text share an entry. With StrSerializer and Md5Serializer, `1` and `"1"` are the same, because both start from `str(value)`. ReprSerializer tells them apart. An object without its own `__repr__` (or `__hash__` for StdHashSerializer) is described by its memory address, which Python reuses, so a new object can get the result of an old one.
 
 When to use which:
 - ReprSerializer: readable, good for debugging.

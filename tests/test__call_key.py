@@ -32,8 +32,20 @@ class _Color(IntEnum):
 _Point = namedtuple("_Point", "x")  # noqa: PYI024
 
 
+class _Int(int):
+    """A subclass that is equal to an `int` and has the same `repr`."""
+
+
+class _OtherInt(int): ...
+
+
 @dataclass(frozen=True)
 class _Frozen:
+    x: float
+
+
+@dataclass
+class _Mutable:
     x: float
 
 
@@ -74,6 +86,13 @@ _UTC = datetime(2024, 1, 1, tzinfo=timezone.utc)
         (_Point(1), _Point(1.0)),
         (_Point(1), (1,)),
         (_Frozen(1), _Frozen(1.0)),
+        (_Int(1), _OtherInt(1)),
+        ((_Int(1),), (1,)),
+        (((_Int(1),),), ((1,),)),
+        (frozenset({_Int(1)}), frozenset({1})),
+        # The item types are the same, so each one has to be tied to its item.
+        (frozenset({True, 0}), frozenset({1, False})),
+        ((frozenset({True, 0}),), (frozenset({1, False}),)),
     ],
 )
 def test__call_key__equal_but_different_values(first: Any, second: Any) -> None:
@@ -94,6 +113,10 @@ def test__call_key__equal_but_different_values(first: Any, second: Any) -> None:
         (_UTC, _UTC + timedelta(0)),
         (_Frozen(1), _Frozen(1)),
         (_SameId(1), _SameId(1)),
+        ((_SameId(1),), (_SameId(1),)),
+        (frozenset({_SameId(1)}), frozenset({_SameId(1)})),
+        (frozenset([0, 8]), frozenset([8, 0])),
+        ((), ()),
     ],
 )
 def test__call_key__same_value(first: Any, second: Any) -> None:
@@ -132,7 +155,9 @@ def test__call_key__hash_does_not_change() -> None:
     [
         ([1], "list", "unhashable type: 'list'"),
         ({"a": 1}, "dict", "unhashable type: 'dict'"),
+        ({1}, "set", "unhashable type: 'set'"),
         ((1, [2]), "tuple", "unhashable type: 'list'"),
+        (_Mutable(1), "_Mutable", "unhashable type: '_Mutable'"),
     ],
 )
 def test__call_key__unhashable(value: Any, type_name: str, cause: str) -> None:
@@ -141,6 +166,9 @@ def test__call_key__unhashable(value: Any, type_name: str, cause: str) -> None:
 
     message = str(excinfo.value)
     assert f"'_func': argument 'b' of type '{type_name}' is not hashable ({cause})" in message
+    assert "a list to a tuple, a set to a frozenset" in message
+    assert "frozen=True" in message
+    assert "If the result does not depend on it" in message
     assert "CacheWith" in message
     assert isinstance(excinfo.value.__cause__, TypeError)
 
@@ -159,7 +187,7 @@ def test__call_key__error_in_hash_is_not_replaced() -> None:
 def test__call_key__is_not_a_string() -> None:
     key = CallKey(_func, "v1", {"a": 1})
     assert repr(key) == f"<CallKey prefix='v1' func={_func!r} args={{'a': 1}}>"
-    with pytest.raises(TypeError, match="key_serializer"):
+    with pytest.raises(TypeError, match=r"`key_serializer` in the storage.*to DefaultKeyBuilder"):
         str(key)
     with pytest.raises(TypeError, match="key_serializer"):
         f"{key}"
