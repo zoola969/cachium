@@ -11,7 +11,7 @@ This page explains the core concepts behind cachium so you can reason about cach
 Two calls share an entry when every argument in the key has the same type, is equal (`==`) and has the same `repr`. The default `repr` of an object shows only its memory address, so it is ignored.
 
 - `1`, `1.0` and `True` are equal in Python, but they have different entries. So do `(1,)` and `(1.0,)`, `0.0` and `-0.0`, `Decimal("1.0")` and `Decimal("1.00")`, and the same moment in two time zones.
-- Inside a tuple or a frozenset the same rule applies to each item, at any depth. Inside other objects, such as a dataclass or a namedtuple, a difference between equal values counts only if the object's `repr` shows it. If that `repr` contains a memory address, or a set in some order, equal objects can miss each other. Give the inner class its own `__repr__`.
+- Inside a tuple or a frozenset the same rule applies to each item, at any depth. Inside other objects, such as a dataclass or a namedtuple, a difference between equal values counts only if the object's `repr` shows it. If that `repr` contains a memory address, or a set in some order, equal objects can miss each other. Give the inner class its own `__repr__` or, for a set, the outer one.
 - Objects of your own classes follow their `__eq__`. Without one, each object has its own entries. If your `__eq__` ignores a field that changes the result, show that field in `__repr__` or pass it as a separate argument.
 - `float("nan")` is not equal to another `float("nan")`, so such calls are usually not found in the cache.
 
