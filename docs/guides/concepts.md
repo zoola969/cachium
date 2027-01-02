@@ -4,7 +4,10 @@ This page explains the core concepts behind cachium so you can reason about cach
 
 ## Cache key model
 - What becomes the key: By default, the key holds the function and the argument values themselves, as in `functools.lru_cache`. Defaults are filled in, so `f(1)` and `f(a=1)` share an entry.
-- Selective arguments: Use the `CacheWith` type annotation to mark which parameters should participate in the key. If any parameter is marked, only marked parameters are included. This helps avoid non-deterministic or heavy framework objects such as requests or DB sessions.
+- Extra arguments: Arguments collected by `*args` and `**kwargs` are in the key too. The order of these extra keywords matters, because the function can see it: for `def f(**kwargs)`, `f(x=1, y=2)` and `f(y=2, x=1)` have separate entries. The order of keywords that match a named parameter does not matter.
+- Invalid calls: A call that does not fit the signature raises `TypeError`, even if a similar call is already cached.
+- Selective arguments: Use the `CacheWith` type annotation to mark which parameters should participate in the key. If any parameter is marked, only marked parameters are included. This helps avoid non-deterministic or heavy framework objects such as requests or DB sessions. You can mark `*args` and `**kwargs` too, for example `**filters: Annotated[str, CacheWith()]`. If you mark other parameters only, the extra arguments are left out of the key.
+- Other decorators: Put `@cache` directly above the function, below the other decorators. Above a decorator that uses `functools.wraps`, it sees only the signature of the wrapper, often `(*args, **kwargs)`. Then `f(1)` and `f(a=1)` have separate entries. If a marked parameter is missing from that signature, all marks are ignored and every argument goes into the key.
 - Custom builders and serializers: Provide your own `KeyBuilder` factory to control which args/kwargs are included and how they are serialized. Use serializers such as `Md5Serializer` when you need compact string keys.
 
 ### When two calls share an entry
@@ -39,7 +42,7 @@ The key holds the arguments, including `self` for methods. They stay in memory a
 If the objects are large, cache a function that takes an id instead of the object, or set a small `max_size`.
 
 ### String keys
-A storage outside the process needs string keys. Such a storage sets `key_serializer`, and the default key is then a string: the source file path, the function name and the serialized arguments. See [Storages](../api/storages.md).
+A storage outside the process needs string keys. Such a storage sets `key_serializer`, and the default key is then a string: the source file path, the function name and the serialized arguments. Extra arguments come last, with their names in quotes, for example `a=1`, `'*args[0]'=2`, `'**x'=3`. See [Storages](../api/storages.md).
 
 A string key is only as unique as its text. The default `repr` of an object contains its memory address, and Python reuses addresses, so do not put such objects into a string key. Lists and dicts are allowed.
 

@@ -66,9 +66,13 @@ Two arguments match when they have the same type, are equal and have the same `r
 
 The hash is computed once, when the key is built. A method may change `self` while it runs, and the lock and the storage must still find the key.
 
-With a `key_serializer` the key is a string: `[prefix:]<source file>:<function name>:<arg>=<serialized value>`, with a tab between arguments. External storages need it.
+Arguments collected by `*args` and `**kwargs` are in the key under names that no parameter can have: `*args[0]` (with the real name of the `*args` parameter) and `**x`. They follow the named arguments. The order of extra keywords matters, because the function can see it: `f(x=1, y=2)` and `f(y=2, x=1)` have different keys.
 
-If at least one parameter is marked with `CacheWith`, only the marked parameters go into the key. Example: `user_id: Annotated[int, CacheWith()]`.
+With a `key_serializer` the key is a string: `[prefix:]<source file>:<function name>:<arg>=<serialized value>`, with a tab between arguments. External storages need it. The name of an extra argument is written with `repr`, because a keyword can be any string: `a=1`, then `'*args[0]'=2`, then `'**x'=3`.
+
+If at least one parameter is marked with `CacheWith`, only the marked parameters go into the key. Example: `user_id: Annotated[int, CacheWith()]`. `*args` and `**kwargs` can be marked too, each on its own.
+
+A call that does not fit the signature raises `TypeError` while the key is built, before the lock is taken. This also covers arguments that are not in the key.
 
 ### How the in-memory storages drop entries
 
@@ -98,6 +102,7 @@ An entry expires when its TTL has passed since it was written. When the storage 
 - Subclass `KeyBuilder` and implement `build_key(*args, **kwargs) -> TCacheKey`. `TCacheKey` is an alias of `Hashable`, so a builder may return `str`.
 - `cache(key_builder=...)` takes a factory that is called with no arguments.
 - `build_key` gets the arguments exactly as the caller passed them, including `self` for methods. It runs on every call, before the lock is taken, so keep it fast.
+- If the cached function can get a keyword named `self`, declare `build_key(self, /, *args, **kwargs)`. Without the `/` such a call raises `TypeError`.
 - Export it from `cachium/key_builders/__init__.py`, add it to `docs/api/builders.md` and write tests.
 
 ## Gotchas
@@ -108,7 +113,7 @@ An entry expires when its TTL has passed since it was written. When the storage 
 - **The key keeps arguments alive, including `self`.** The built-in storages drop an expired entry only during the next read or write.
 - **An argument's own code runs inside the cache.** `__eq__` and `__del__` can run while the storage holds its internal lock: if they call the same cached function, the thread waits for itself forever. `__hash__` and `__repr__` run while the key is built, so the same call there never stops recursing.
 - **The hash of a key is fixed, but its equality is not.** If an argument changes, two different keys can become equal. That is why `set` and `aset` delete an equal entry before they write.
-- **The default key does not support `*args` and `**kwargs`.** Arguments collected by `**kwargs` are left out of the key, so calls that differ only in them share a result. Extra positional arguments raise `IndexError`. See [the issue](https://github.com/zoola969/cachium/issues/75).
+- **Put `@cache` directly above the function, below other decorators.** If it is above a `functools.wraps` decorator, the key follows the signature of the wrapper, often `(*args, **kwargs)`. Then `f(1)` and `f(a=1)` have separate entries. If a parameter marked with `CacheWith` is missing from that signature, all marks are ignored and every argument goes into the key.
 - **`CacheWith` must be at the top level of the annotation.** In `Annotated[int, CacheWith()] | None` it is ignored. Write `Annotated[int | None, CacheWith()]`.
 - **Type hints must be resolvable at runtime.** With `DefaultKeyBuilder`, a name imported only under `TYPE_CHECKING` raises `NameError` when the function is decorated.
 - **An async storage must not be shared between event loops.** Its lock binds to the loop where a caller first has to wait, and waiting in another loop raises `RuntimeError`. In tests, create the cached async function inside the test.
